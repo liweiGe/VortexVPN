@@ -1,6 +1,6 @@
 {
   "name": "VortexVPN",
-  "description": "Custom Android VPN client supporting URL subscriptions, multi-protocol node parsing, real TCP latency testing, and VpnService tunnel control.",
+  "description": "Modern Android VPN client powered by Xray-core native TUN, supporting multi-format URL subscriptions (Base64/URI/Clash YAML), end-to-end proxy speed testing, and real-time traffic telemetry.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

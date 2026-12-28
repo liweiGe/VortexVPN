@@ -19,6 +19,19 @@ dependencyResolutionManagement {
   repositories {
     google()
     mavenCentral()
+    ivy {
+      name = "AndroidLibXrayLiteReleases"
+      url = uri("https://github.com/2dust/AndroidLibXrayLite/releases/download")
+      patternLayout {
+        artifact("[revision]/[artifact].[ext]")
+      }
+      metadataSources {
+        artifact()
+      }
+      content {
+        includeGroup("com.github.2dust")
+      }
+    }
   }
 }
 
