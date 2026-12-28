@@ -2,14 +2,18 @@ package com.example.data.network
 
 import com.example.data.model.ParsedProxyNode
 import com.example.data.model.ProxyProtocol
+import org.yaml.snakeyaml.LoaderOptions
+import org.yaml.snakeyaml.Yaml
+import org.yaml.snakeyaml.constructor.SafeConstructor
 import java.net.URI
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
 
 /**
  * Parses VPN subscription payloads across Base64 URI lists, plain-text URI lists,
- * and Clash / Clash.Meta YAML configurations while preserving full protocol credentials,
- * XTLS flow, TLS/Reality settings, and transport options.
+ * and Clash / Clash.Meta / Mihomo YAML configurations using SnakeYAML SafeConstructor
+ * (supports multi-line nested ws-opts / grpc-opts / reality-opts / h2-opts, YAML anchors
+ * & merge keys, and standard JSON for VMess payloads).
  */
 object ProxyUriParser {
 
@@ -22,6 +26,16 @@ object ProxyUriParser {
         "^(vmess|vless|trojan|ss|hy2|hysteria2|socks5|socks|http|https)://",
         RegexOption.IGNORE_CASE
     )
+
+    private fun createSafeYaml(): Yaml {
+        val options = LoaderOptions().apply {
+            isAllowDuplicateKeys = true
+            maxAliasesForCollections = 200
+            nestingDepthLimit = 30
+            codePointLimit = 10 * 1024 * 1024 // 10 MB subscription limit
+        }
+        return Yaml(SafeConstructor(options))
+    }
 
     fun parseSubscriptionPayload(rawBody: String): ParseOutput {
         val trimmed = rawBody.trim().removePrefix("\uFEFF")
@@ -93,24 +107,23 @@ object ProxyUriParser {
             return parseStandardUri(rawUri, ProxyProtocol.VMESS)
         }
         val decodedJson = decodeBase64Flexible(payload) ?: return null
-        val fields = parseSimpleJsonObject(decodedJson)
-        val server = fields["add"]?.trim().orEmpty()
-        val port = fields["port"]?.trim()?.toIntOrNull() ?: return null
+        val fields = parseJsonObjectViaYaml(decodedJson) ?: return null
+
+        val server = fields.str("add")
+        val port = fields.int("port") ?: return null
         if (server.isEmpty() || port !in 1..65535) return null
 
-        val remark = fields["ps"]?.trim().orEmpty().ifEmpty { "$server:$port" }
-        val uuid = fields["id"]?.trim().orEmpty()
-        val scy = fields["scy"]?.trim().orEmpty().ifEmpty { "auto" }
-        val tls = fields["tls"]?.trim().orEmpty()
-        val net = fields["net"]?.trim().orEmpty().ifEmpty { "tcp" }
-        val sni = fields["sni"]?.trim().orEmpty()
-        val host = fields["host"]?.trim().orEmpty()
-        val path = fields["path"]?.trim().orEmpty()
-        val fp = fields["fp"]?.trim().orEmpty()
-        val alpn = fields["alpn"]?.trim().orEmpty()
-        val insecure = fields["allowInsecure"]?.equals("true", true) == true ||
-            fields["allowInsecure"] == "1" ||
-            fields["skip-cert-verify"]?.equals("true", true) == true
+        val remark = fields.str("ps").ifEmpty { "$server:$port" }
+        val uuid = fields.str("id")
+        val scy = fields.str("scy").ifEmpty { "auto" }
+        val tls = fields.str("tls")
+        val net = fields.str("net").ifEmpty { "tcp" }
+        val sni = fields.str("sni")
+        val host = fields.str("host")
+        val path = fields.str("path")
+        val fp = fields.str("fp")
+        val alpn = fields.str("alpn")
+        val insecure = fields.bool("allowinsecure") || fields.bool("skip-cert-verify")
 
         return ParsedProxyNode(
             name = remark,
@@ -165,7 +178,7 @@ object ProxyUriParser {
         val transport = queryParams["type"] ?: queryParams["net"] ?: "tcp"
         val sni = queryParams["sni"] ?: queryParams["peer"] ?: queryParams["servername"] ?: ""
         val hostHeader = queryParams["host"] ?: ""
-        val path = queryParams["path"] ?: queryParams["serviceName"] ?: queryParams["servicename"] ?: ""
+        val path = queryParams["path"] ?: queryParams["servicename"] ?: ""
         val flow = queryParams["flow"] ?: ""
         val method = queryParams["encryption"] ?: if (protocol == ProxyProtocol.VLESS) "none" else ""
         val fp = queryParams["fp"] ?: ""
@@ -259,101 +272,96 @@ object ProxyUriParser {
             (text.contains("server:") && text.contains("port:") && text.contains("type:"))
     }
 
-    private fun parseClashYaml(yaml: String): List<ParsedProxyNode> {
-        val nodes = mutableListOf<ParsedProxyNode>()
-        val lines = yaml.lines()
-        var inProxies = false
-        var proxiesIndent = -1
-        var currentMap = linkedMapOf<String, String>()
-
-        fun flushCurrent() {
-            if (currentMap.isNotEmpty()) {
-                buildNodeFromYamlMap(currentMap)?.let { nodes.add(it) }
-                currentMap = linkedMapOf()
-            }
-        }
-
-        for (rawLine in lines) {
-            val lineWithoutComment = stripYamlComment(rawLine)
-            val trimmed = lineWithoutComment.trim()
-            if (trimmed.isEmpty()) continue
-
-            val indent = rawLine.indexOfFirst { !it.isWhitespace() }.coerceAtLeast(0)
-
-            if (!inProxies) {
-                if (trimmed == "proxies:" || trimmed.startsWith("proxies:")) {
-                    inProxies = true
-                    proxiesIndent = indent
-                }
-                continue
-            }
-
-            if (indent <= proxiesIndent && !trimmed.startsWith("-")) {
-                flushCurrent()
-                inProxies = false
-                continue
-            }
-
-            if (trimmed.startsWith("- ")) {
-                flushCurrent()
-                val afterDash = trimmed.removePrefix("- ").trim()
-                if (afterDash.startsWith("{") && afterDash.endsWith("}")) {
-                    val inlineMap = parseInlineYamlMap(afterDash)
-                    buildNodeFromYamlMap(inlineMap)?.let { nodes.add(it) }
+    /**
+     * Parses Clash / Clash.Meta / Mihomo YAML using SnakeYAML SafeConstructor.
+     * Supports YAML anchors/aliases, merge keys (<<:), multi-line nested ws-opts,
+     * grpc-opts, reality-opts, h2-opts, http-opts, and inline flow maps.
+     */
+    private fun parseClashYaml(yamlText: String): List<ParsedProxyNode> {
+        val loaded = runCatching { createSafeYaml().load<Any?>(yamlText) }.getOrNull()
+        val proxyItems: List<Map<String, Any?>> = when (loaded) {
+            is Map<*, *> -> {
+                val rawProxies = loaded["proxies"] ?: loaded["Proxies"]
+                if (rawProxies is List<*>) {
+                    rawProxies.mapNotNull { toLowerKeyMap(it) }
                 } else {
-                    parseKeyValue(afterDash)?.let { (k, v) -> currentMap[k] = v }
-                }
-            } else {
-                parseKeyValue(trimmed)?.let { (k, v) ->
-                    if (v.startsWith("{") && v.endsWith("}")) {
-                        // Flatten nested inline maps like ws-opts: { path: /ws, headers: { Host: a.com } }
-                        parseInlineYamlMap(v).forEach { (nk, nv) ->
-                            if (nk !in currentMap) currentMap[nk] = nv
-                        }
-                    } else if (k !in currentMap) {
-                        currentMap[k] = v
-                    }
+                    emptyList()
                 }
             }
+            is List<*> -> loaded.mapNotNull { toLowerKeyMap(it) }
+            else -> emptyList()
         }
-        flushCurrent()
-        return nodes
+
+        if (proxyItems.isNotEmpty()) {
+            return proxyItems.mapNotNull { buildNodeFromStructuredYamlMap(it) }
+        }
+        return emptyList()
     }
 
-    private fun buildNodeFromYamlMap(map: Map<String, String>): ParsedProxyNode? {
-        val server = map["server"]?.trim().orEmpty()
-        val port = map["port"]?.trim()?.toIntOrNull() ?: return null
+    private fun buildNodeFromStructuredYamlMap(raw: Map<String, Any?>): ParsedProxyNode? {
+        val map = resolveYamlMergeKeys(raw)
+        val server = map.str("server")
+        val port = map.int("port") ?: return null
         if (server.isEmpty() || port !in 1..65535) return null
 
-        val typeRaw = map["type"]?.trim().orEmpty()
+        val typeRaw = map.str("type")
         val protocol = ProxyProtocol.fromString(typeRaw)
-        val name = map["name"]?.trim().orEmpty().ifEmpty { "$server:$port" }
-        val network = map["network"]?.trim().orEmpty().ifEmpty { "tcp" }
-        val tls = map["tls"]?.trim().orEmpty()
-        val cipher = map["cipher"]?.trim().orEmpty()
-        val credential = (map["uuid"] ?: map["password"] ?: map["auth"] ?: "").trim()
-        val username = map["username"]?.trim().orEmpty()
-        val flow = map["flow"]?.trim().orEmpty()
-        val sni = (map["servername"] ?: map["sni"] ?: "").trim()
-        val host = (map["host"] ?: "").trim()
-        val path = (map["path"] ?: map["grpc-service-name"] ?: "").trim()
-        val fp = (map["client-fingerprint"] ?: map["fingerprint"] ?: map["fp"] ?: "").trim()
-        val pbk = (map["public-key"] ?: map["pbk"] ?: "").trim()
-        val sid = (map["short-id"] ?: map["sid"] ?: "").trim()
-        val alpn = (map["alpn"] ?: "").trim().removePrefix("[").removeSuffix("]")
-        val allowInsecure = map["skip-cert-verify"]?.equals("true", true) == true ||
-            map["allow-insecure"]?.equals("true", true) == true ||
-            map["insecure"]?.equals("true", true) == true
+        val name = map.str("name").ifEmpty { "$server:$port" }
+        val network = map.str("network").ifEmpty { "tcp" }
+        val tls = map.bool("tls")
+        val cipher = map.str("cipher")
+        val credential = map.str("uuid").ifEmpty { map.str("password") }.ifEmpty { map.str("auth") }
+        val username = map.str("username")
+        val flow = map.str("flow")
+
+        val wsOpts = toLowerKeyMap(map["ws-opts"])
+        val grpcOpts = toLowerKeyMap(map["grpc-opts"])
+        val realityOpts = toLowerKeyMap(map["reality-opts"])
+        val h2Opts = toLowerKeyMap(map["h2-opts"])
+        val httpOpts = toLowerKeyMap(map["http-opts"])
+        val wsHeaders = toLowerKeyMap(wsOpts?.get("headers"))
+        val httpHeaders = toLowerKeyMap(httpOpts?.get("headers"))
+
+        val sni = map.str("servername").ifEmpty { map.str("sni") }
+        val host = wsHeaders?.str("host")?.ifEmpty { "" }
+            .orEmpty()
+            .ifEmpty { h2Opts?.strFirst("host").orEmpty() }
+            .ifEmpty { httpHeaders?.strFirst("host").orEmpty() }
+            .ifEmpty { map.str("host") }
+
+        val path = wsOpts?.str("path").orEmpty()
+            .ifEmpty { grpcOpts?.str("grpc-service-name").orEmpty() }
+            .ifEmpty { h2Opts?.str("path").orEmpty() }
+            .ifEmpty { httpOpts?.strFirst("path").orEmpty() }
+            .ifEmpty { map.str("path") }
+            .ifEmpty { map.str("grpc-service-name") }
+
+        val fp = map.str("client-fingerprint")
+            .ifEmpty { map.str("fingerprint") }
+            .ifEmpty { map.str("fp") }
+
+        val pbk = realityOpts?.str("public-key").orEmpty()
+            .ifEmpty { map.str("public-key") }
+            .ifEmpty { map.str("pbk") }
+
+        val sid = realityOpts?.str("short-id").orEmpty()
+            .ifEmpty { map.str("short-id") }
+            .ifEmpty { map.str("sid") }
+
+        val alpn = extractStringList(map["alpn"]).joinToString(",")
+        val allowInsecure = map.bool("skip-cert-verify") ||
+            map.bool("allow-insecure") ||
+            map.bool("insecure")
 
         val security = when {
             pbk.isNotEmpty() -> "reality"
-            tls.equals("true", true) -> "tls"
+            tls -> "tls"
             protocol == ProxyProtocol.TROJAN || protocol == ProxyProtocol.HYSTERIA2 -> "tls"
             else -> ""
         }
 
         val method = when (protocol) {
-            ProxyProtocol.VLESS -> map["encryption"]?.trim().orEmpty().ifEmpty { "none" }
+            ProxyProtocol.VLESS -> map.str("encryption").ifEmpty { "none" }
             ProxyProtocol.VMESS -> cipher.ifEmpty { "auto" }
             ProxyProtocol.SHADOWSOCKS -> cipher.ifEmpty { "chacha20-ietf-poly1305" }
             else -> cipher
@@ -373,6 +381,8 @@ object ProxyUriParser {
             if (flow.isNotEmpty()) params.add("flow=$flow")
             if (sni.isNotEmpty()) params.add("sni=$sni")
             if (network != "tcp") params.add("type=$network")
+            if (host.isNotEmpty()) params.add("host=$host")
+            if (path.isNotEmpty()) params.add("path=$path")
             if (allowInsecure) params.add("allowInsecure=1")
             if (params.isNotEmpty()) {
                 append("?")
@@ -406,103 +416,80 @@ object ProxyUriParser {
         )
     }
 
-    private fun parseInlineYamlMap(flow: String): Map<String, String> {
-        val inner = flow.removePrefix("{").removeSuffix("}")
-        val result = linkedMapOf<String, String>()
-        val parts = splitRespectingQuotes(inner, ',')
-        for (part in parts) {
-            val trimmed = part.trim()
-            val idx = trimmed.indexOf(':')
-            if (idx <= 0) continue
-            val key = trimmed.substring(0, idx).trim().lowercase()
-            val rawVal = trimmed.substring(idx + 1).trim()
-            if (rawVal.startsWith("{") && rawVal.endsWith("}")) {
-                // Recursively flatten nested objects (ws-opts, reality-opts, grpc-opts, headers)
-                parseInlineYamlMap(rawVal).forEach { (nk, nv) ->
-                    if (nk !in result) result[nk] = nv
-                }
-            } else if (rawVal.startsWith("[") && rawVal.endsWith("]")) {
-                result[key] = rawVal.removePrefix("[").removeSuffix("]")
-                    .split(",")
-                    .joinToString(",") { it.trim().trim('"', '\'') }
-            } else {
-                val clean = rawVal.trim('"', '\'')
-                if (clean.isNotEmpty()) result[key] = clean
+    private fun resolveYamlMergeKeys(map: Map<String, Any?>): Map<String, Any?> {
+        val mergeVal = map["<<"] ?: return map
+        val merged = linkedMapOf<String, Any?>()
+        when (mergeVal) {
+            is Map<*, *> -> toLowerKeyMap(mergeVal)?.let { merged.putAll(it) }
+            is List<*> -> mergeVal.asReversed().forEach { item ->
+                toLowerKeyMap(item)?.let { merged.putAll(it) }
             }
         }
-        return result
+        map.forEach { (k, v) ->
+            if (k != "<<") merged[k] = v
+        }
+        return merged
     }
 
-    private fun splitRespectingQuotes(input: String, delimiter: Char): List<String> {
-        val out = mutableListOf<String>()
-        val current = StringBuilder()
-        var inSingle = false
-        var inDouble = false
-        var braceDepth = 0
-        var bracketDepth = 0
-        for (ch in input) {
-            when {
-                ch == '\'' && !inDouble -> {
-                    inSingle = !inSingle
-                    current.append(ch)
-                }
-                ch == '"' && !inSingle -> {
-                    inDouble = !inDouble
-                    current.append(ch)
-                }
-                !inSingle && !inDouble && ch == '{' -> {
-                    braceDepth++
-                    current.append(ch)
-                }
-                !inSingle && !inDouble && ch == '}' -> {
-                    braceDepth = (braceDepth - 1).coerceAtLeast(0)
-                    current.append(ch)
-                }
-                !inSingle && !inDouble && ch == '[' -> {
-                    bracketDepth++
-                    current.append(ch)
-                }
-                !inSingle && !inDouble && ch == ']' -> {
-                    bracketDepth = (bracketDepth - 1).coerceAtLeast(0)
-                    current.append(ch)
-                }
-                !inSingle && !inDouble && braceDepth == 0 && bracketDepth == 0 && ch == delimiter -> {
-                    out.add(current.toString())
-                    current.clear()
-                }
-                else -> current.append(ch)
+    private fun parseJsonObjectViaYaml(json: String): Map<String, Any?>? {
+        val loaded = runCatching { createSafeYaml().load<Any?>(json) }.getOrNull()
+        return toLowerKeyMap(loaded)
+    }
+
+    private fun toLowerKeyMap(value: Any?): Map<String, Any?>? {
+        if (value !is Map<*, *>) return null
+        val out = linkedMapOf<String, Any?>()
+        value.forEach { (k, v) ->
+            if (k != null) {
+                out[k.toString().trim().lowercase()] = v
             }
         }
-        if (current.isNotEmpty()) out.add(current.toString())
         return out
     }
 
-    private fun parseKeyValue(line: String): Pair<String, String>? {
-        val idx = line.indexOf(':')
-        if (idx <= 0) return null
-        val key = line.substring(0, idx).trim().lowercase()
-        val rawVal = line.substring(idx + 1).trim()
-        if (rawVal.isEmpty()) return null
-        if (rawVal.startsWith("{") && rawVal.endsWith("}")) {
-            return key to rawVal
+    private fun Map<String, Any?>.str(key: String): String {
+        val v = this[key] ?: return ""
+        return when (v) {
+            is String -> v.trim()
+            is Number, is Boolean -> v.toString()
+            else -> ""
         }
-        val value = rawVal.trim('"', '\'')
-        if (value.isEmpty()) return null
-        return key to value
     }
 
-    private fun stripYamlComment(line: String): String {
-        var inSingle = false
-        var inDouble = false
-        for (i in line.indices) {
-            val c = line[i]
-            if (c == '\'' && !inDouble) inSingle = !inSingle
-            if (c == '"' && !inSingle) inDouble = !inDouble
-            if (c == '#' && !inSingle && !inDouble && (i == 0 || line[i - 1].isWhitespace())) {
-                return line.substring(0, i)
-            }
+    private fun Map<String, Any?>.strFirst(key: String): String {
+        val v = this[key] ?: return ""
+        return when (v) {
+            is String -> v.trim()
+            is List<*> -> v.firstOrNull()?.toString()?.trim().orEmpty()
+            else -> v.toString().trim()
         }
-        return line
+    }
+
+    private fun Map<String, Any?>.int(key: String): Int? {
+        val v = this[key] ?: return null
+        return when (v) {
+            is Number -> v.toInt()
+            is String -> v.trim().toIntOrNull()
+            else -> null
+        }
+    }
+
+    private fun Map<String, Any?>.bool(key: String): Boolean {
+        val v = this[key] ?: return false
+        return when (v) {
+            is Boolean -> v
+            is Number -> v.toInt() != 0
+            is String -> v.trim().lowercase() in setOf("true", "1", "yes")
+            else -> false
+        }
+    }
+
+    private fun extractStringList(value: Any?): List<String> {
+        return when (value) {
+            is List<*> -> value.mapNotNull { it?.toString()?.trim()?.takeIf { s -> s.isNotEmpty() } }
+            is String -> value.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+            else -> emptyList()
+        }
     }
 
     private fun parseQueryParams(rawQuery: String): Map<String, String> {
@@ -531,57 +518,6 @@ object ProxyUriParser {
             val port = cleaned.substring(lastColon + 1).trim().toIntOrNull() ?: -1
             host to port
         }
-    }
-
-    private fun parseSimpleJsonObject(json: String): Map<String, String> {
-        val map = mutableMapOf<String, String>()
-        val pairRegex = Regex("\"([^\"]+)\"\\s*:\\s*(?:\"((?:\\\\.|[^\"\\\\])*)\"|(-?\\d+(?:\\.\\d+)?|true|false))")
-        for (match in pairRegex.findAll(json)) {
-            val key = match.groupValues[1]
-            val value = if (match.groupValues[2].isNotEmpty() || match.value.contains(":\"\"")) {
-                unescapeJsonString(match.groupValues[2])
-            } else {
-                match.groupValues[3]
-            }
-            map[key] = value
-        }
-        return map
-    }
-
-    private fun unescapeJsonString(raw: String): String {
-        val sb = StringBuilder(raw.length)
-        var i = 0
-        while (i < raw.length) {
-            val ch = raw[i]
-            if (ch == '\\' && i + 1 < raw.length) {
-                when (val next = raw[i + 1]) {
-                    '"' -> { sb.append('"'); i += 2 }
-                    '\\' -> { sb.append('\\'); i += 2 }
-                    '/' -> { sb.append('/'); i += 2 }
-                    'n' -> { sb.append('\n'); i += 2 }
-                    'r' -> { sb.append('\r'); i += 2 }
-                    't' -> { sb.append('\t'); i += 2 }
-                    'u' -> {
-                        if (i + 5 < raw.length) {
-                            val code = raw.substring(i + 2, i + 6).toIntOrNull(16)
-                            if (code != null) {
-                                sb.append(code.toChar())
-                                i += 6
-                            } else {
-                                sb.append(ch); i++
-                            }
-                        } else {
-                            sb.append(ch); i++
-                        }
-                    }
-                    else -> { sb.append(next); i += 2 }
-                }
-            } else {
-                sb.append(ch)
-                i++
-            }
-        }
-        return sb.toString()
     }
 
     private fun urlDecodeSafe(value: String): String {

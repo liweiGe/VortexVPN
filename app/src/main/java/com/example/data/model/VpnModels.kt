@@ -27,9 +27,15 @@ enum class ProxyProtocol(val label: String, val schemePrefix: String) {
 }
 
 enum class RoutingMode(val title: String, val subtitle: String) {
-    RULE("规则分流", "局域网直连，海外流量走代理"),
-    GLOBAL("全局代理", "所有设备流量通过代理隧道"),
-    BYPASS_LAN("绕过局域网", "保留内网直连，公网全部加密")
+    RULE("智能分流", "国内直连 · Google/海外走代理"),
+    BYPASS_LAN("绕过局域网", "局域网与运营商内网直连"),
+    GLOBAL("全局代理", "所有流量通过代理隧道")
+}
+
+enum class PerAppProxyMode(val title: String, val subtitle: String) {
+    ALL_APPS("全部应用", "所有应用进入隧道并按分流规则路由"),
+    ALLOW_LIST("仅代理选中", "仅选中应用走代理（推荐 Google 全家桶防送中）"),
+    BYPASS_LIST("绕过选中", "选中国内/银行应用直连，其余应用走代理")
 }
 
 enum class VpnStatus {
@@ -60,6 +66,23 @@ enum class LogLevel {
     ERROR
 }
 
+data class GeoAssetsStatus(
+    val hasGeosite: Boolean = false,
+    val hasGeoip: Boolean = false,
+    val geositeSizeBytes: Long = 0L,
+    val geoipSizeBytes: Long = 0L,
+    val lastUpdatedMs: Long = 0L
+) {
+    val isReady: Boolean get() = hasGeosite && hasGeoip
+}
+
+data class InstalledAppInfo(
+    val packageName: String,
+    val label: String,
+    val isGoogleSuite: Boolean = false,
+    val isDomesticCommon: Boolean = false
+)
+
 data class VpnRuntimeState(
     val status: VpnStatus = VpnStatus.DISCONNECTED,
     val activeNodeId: Long? = null,
@@ -75,6 +98,8 @@ data class VpnRuntimeState(
     val handshakeLatencyMs: Int = -1,
     val googleCheckMs: Long = GOOGLE_CHECK_IDLE,
     val isCheckingGoogle: Boolean = false,
+    val activeNetworkLabel: String = "",
+    val geoRulesActive: Boolean = false,
     val errorMessage: String? = null,
     val speedHistory: List<SpeedSample> = emptyList()
 ) {
@@ -86,11 +111,16 @@ data class VpnRuntimeState(
 
 data class VpnSettings(
     val selectedNodeId: Long? = null,
-    val routingMode: RoutingMode = RoutingMode.BYPASS_LAN,
+    val routingMode: RoutingMode = RoutingMode.RULE,
     val dnsServer: String = "1.1.1.1",
+    val domesticDnsServer: String = "223.5.5.5",
     val mtu: Int = 1500,
     val ipv6Enabled: Boolean = false,
-    val autoPingOnSync: Boolean = true
+    val autoPingOnSync: Boolean = true,
+    val perAppMode: PerAppProxyMode = PerAppProxyMode.ALL_APPS,
+    val perAppPackages: Set<String> = emptySet(),
+    val autoFailoverEnabled: Boolean = true,
+    val networkRecoveryEnabled: Boolean = true
 )
 
 data class SubscriptionUserInfo(

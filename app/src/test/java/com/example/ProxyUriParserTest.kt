@@ -2,11 +2,13 @@ package com.example
 
 import com.example.data.local.ProxyNodeEntity
 import com.example.data.model.ProxyProtocol
+import com.example.data.model.RoutingMode
 import com.example.data.model.VpnSettings
 import com.example.data.network.ProxyUriParser
 import com.example.data.network.SubscriptionFetcher
 import com.example.vpn.XrayConfigBuilder
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Base64
@@ -58,65 +60,161 @@ class ProxyUriParserTest {
     }
 
     @Test
-    fun parsesClashYamlVlessVisionAndTrojanWithSkipCertVerify() {
+    fun parsesComplexClashYamlWithAnchorsNestedWsOptsAndRealityOpts() {
         val yaml = """
             port: 7890
+            x-base-vless: &base_vless
+              type: vless
+              udp: true
+              tls: true
+              client-fingerprint: chrome
             proxies:
-              - { name: '🇭🇰香港 01 | 高级专线', type: vless, server: hk.example.org, port: 443, uuid: 1234-5678-90ab, udp: true, flow: xtls-rprx-vision, tls: true, skip-cert-verify: true, servername: baidu.com }
-              - { name: '🇯🇵日本 01', type: trojan, server: jp.example.org, port: 443, password: secret-trojan-pass, udp: true, sni: 0.0.0.0, skip-cert-verify: true }
-            proxy-groups:
-              - name: Proxy
-                type: select
+              - <<: *base_vless
+                name: "🇺🇸 美国 Reality 01"
+                server: us-reality.example.org
+                port: 443
+                uuid: 1111-2222-3333
+                flow: xtls-rprx-vision
+                servername: www.microsoft.com
+                reality-opts:
+                  public-key: REALITY_PUB_KEY_XYZ
+                  short-id: 99aabb
+              - name: "🇸🇬 新加坡 WS 02"
+                type: vmess
+                server: sg-ws.example.org
+                port: 443
+                uuid: 4444-5555-6666
+                cipher: auto
+                tls: true
+                network: ws
+                ws-opts:
+                  path: /ray-ws
+                  headers:
+                    Host: cdn.sg-ws.example.org
+                alpn:
+                  - h2
+                  - http/1.1
         """.trimIndent()
 
         val result = ProxyUriParser.parseSubscriptionPayload(yaml)
         assertEquals("Clash YAML", result.formatDetected)
         assertEquals(2, result.nodes.size)
 
-        val vless = result.nodes[0]
-        assertEquals(ProxyProtocol.VLESS, vless.protocol)
-        assertEquals("1234-5678-90ab", vless.credential)
-        assertEquals("xtls-rprx-vision", vless.flow)
-        assertEquals("tls", vless.security)
-        assertEquals("baidu.com", vless.sni)
-        assertTrue(vless.allowInsecure)
-        assertEquals("HK", vless.countryCode)
+        val reality = result.nodes[0]
+        assertEquals(ProxyProtocol.VLESS, reality.protocol)
+        assertEquals("reality", reality.security)
+        assertEquals("REALITY_PUB_KEY_XYZ", reality.publicKey)
+        assertEquals("99aabb", reality.shortId)
+        assertEquals("chrome", reality.fingerprint)
+        assertEquals("US", reality.countryCode)
 
-        val vlessEntity = ProxyNodeEntity(
-            name = vless.name,
-            protocol = vless.protocol.label,
-            server = vless.server,
-            port = vless.port,
-            rawUri = vless.rawUri,
-            credential = vless.credential,
-            method = vless.method,
-            flow = vless.flow,
-            security = vless.security,
-            transport = vless.transport,
-            sni = vless.sni,
-            allowInsecure = vless.allowInsecure
+        val wsNode = result.nodes[1]
+        assertEquals(ProxyProtocol.VMESS, wsNode.protocol)
+        assertEquals("ws", wsNode.transport)
+        assertEquals("/ray-ws", wsNode.path)
+        assertEquals("cdn.sg-ws.example.org", wsNode.host)
+        assertEquals("h2,http/1.1", wsNode.alpn)
+        assertEquals("SG", wsNode.countryCode)
+    }
+
+    @Test
+    fun buildsSmartSplitConfigWithAndWithoutGeoAssets() {
+        val sampleNode = ProxyNodeEntity(
+            name = "🇭🇰香港 01",
+            protocol = ProxyProtocol.VLESS.label,
+            server = "hk.example.org",
+            port = 443,
+            rawUri = "vless://1234@hk.example.org:443",
+            credential = "1234-5678-90ab",
+            method = "none",
+            flow = "xtls-rprx-vision",
+            security = "tls",
+            transport = "tcp",
+            sni = "baidu.com",
+            allowInsecure = true
         )
         val sampleSha = "60cb5199c9a7c215abcdef0123456789abcdef0123456789abcdef0123456789"
-        val tunJson = XrayConfigBuilder.buildTunConfig(
-            node = vlessEntity,
-            settings = VpnSettings(),
-            resolvedServerIp = "203.0.113.10",
-            pinnedPeerCertSha256 = sampleSha
-        )
-        assertTrue(tunJson.contains("\"protocol\":\"tun\""))
-        assertTrue(tunJson.contains("\"protocol\":\"vless\""))
-        assertTrue(tunJson.contains("\"address\":\"203.0.113.10\""))
-        assertTrue(tunJson.contains("\"id\":\"1234-5678-90ab\""))
-        assertTrue(tunJson.contains("\"flow\":\"xtls-rprx-vision\""))
-        assertTrue(tunJson.contains("\"pinnedPeerCertSha256\":\"$sampleSha\""))
-        assertTrue(tunJson.contains("\"serverName\":\"baidu.com\""))
-        assertTrue(!tunJson.contains("\"allowInsecure\""))
-        assertTrue(!tunJson.contains("\"vnext\""))
+        val ruleSettings = VpnSettings(routingMode = RoutingMode.RULE, dnsServer = "1.1.1.1", domesticDnsServer = "223.5.5.5")
 
-        val trojan = result.nodes[1]
-        assertEquals(ProxyProtocol.TROJAN, trojan.protocol)
-        assertEquals("secret-trojan-pass", trojan.credential)
-        assertTrue(trojan.allowInsecure)
+        val builtinRuleJson = XrayConfigBuilder.buildTunConfig(
+            node = sampleNode,
+            settings = ruleSettings,
+            resolvedServerIp = "203.0.113.10",
+            pinnedPeerCertSha256 = sampleSha,
+            hasGeoAssets = false
+        )
+        assertTrue(builtinRuleJson.contains("\"protocol\":\"tun\""))
+        assertTrue(builtinRuleJson.contains("\"protocol\":\"dns\""))
+        assertTrue(builtinRuleJson.contains("\"outboundTag\":\"dns-out\""))
+        assertTrue(builtinRuleJson.contains("\"100.64.0.0/10\""))
+        assertTrue(builtinRuleJson.contains("\"domain:google.com\""))
+        assertTrue(builtinRuleJson.contains("\"domain:qq.com\""))
+        assertTrue(builtinRuleJson.contains("\"223.5.5.5\""))
+        assertTrue(builtinRuleJson.contains("\"address\":\"203.0.113.10\""))
+        assertTrue(builtinRuleJson.contains("\"pinnedPeerCertSha256\":\"$sampleSha\""))
+        assertFalse(builtinRuleJson.contains("\"geosite:cn\""))
+        assertFalse(builtinRuleJson.contains("\"allowInsecure\""))
+        assertFalse(builtinRuleJson.contains("\"vnext\""))
+
+        val fullGeoJson = XrayConfigBuilder.buildTunConfig(
+            node = sampleNode,
+            settings = ruleSettings,
+            resolvedServerIp = "203.0.113.10",
+            pinnedPeerCertSha256 = sampleSha,
+            hasGeoAssets = true
+        )
+        assertTrue(fullGeoJson.contains("\"domainStrategy\":\"IPIfNonMatch\""))
+        assertTrue(fullGeoJson.contains("\"geosite:google\""))
+        assertTrue(fullGeoJson.contains("\"geosite:cn\""))
+        assertTrue(fullGeoJson.contains("\"geoip:cn\""))
+    }
+
+    @Test
+    fun publicNonLanRoutesExcludePrivateAndCgnatWhileCoveringPublicIps() {
+        fun ipToInt(ip: String): Long {
+            val p = ip.split(".").map { it.toLong() }
+            return (p[0] shl 24) or (p[1] shl 16) or (p[2] shl 8) or p[3]
+        }
+
+        fun isRoutedThroughVpn(ip: String): Boolean {
+            val target = ipToInt(ip)
+            return XrayConfigBuilder.PUBLIC_NON_LAN_IPV4_ROUTES.any { (net, prefix) ->
+                val mask = if (prefix == 0) 0L else (0xFFFFFFFFL shl (32 - prefix)) and 0xFFFFFFFFL
+                (target and mask) == (ipToInt(net) and mask)
+            }
+        }
+
+        // Private, loopback, link-local, carrier CGNAT, and multicast MUST bypass TUN
+        listOf(
+            "0.0.0.1",
+            "10.0.0.1",
+            "100.64.0.1",
+            "100.127.255.254",
+            "127.0.0.1",
+            "169.254.1.1",
+            "172.16.0.1",
+            "172.31.255.254",
+            "192.168.1.1",
+            "224.0.0.1"
+        ).forEach { excludedIp ->
+            assertFalse("Expected $excludedIp to bypass TUN", isRoutedThroughVpn(excludedIp))
+        }
+
+        // Public IPs (including boundaries right outside CGNAT & RFC1918) MUST route through TUN
+        listOf(
+            "1.1.1.1",
+            "8.8.8.8",
+            "100.63.255.254",
+            "100.128.0.1",
+            "142.250.190.46",
+            "172.15.255.254",
+            "172.32.0.1",
+            "192.167.255.254",
+            "192.169.0.1",
+            "223.5.5.5"
+        ).forEach { publicIp ->
+            assertTrue("Expected $publicIp to route via TUN", isRoutedThroughVpn(publicIp))
+        }
     }
 
     @Test

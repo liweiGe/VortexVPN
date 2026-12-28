@@ -178,9 +178,14 @@ class VortexRepository(
     suspend fun selectNode(nodeId: Long) = preferences.setSelectedNodeId(nodeId)
     suspend fun setRoutingMode(mode: RoutingMode) = preferences.setRoutingMode(mode)
     suspend fun setDnsServer(dns: String) = preferences.setDnsServer(dns)
+    suspend fun setDomesticDnsServer(dns: String) = preferences.setDomesticDnsServer(dns)
     suspend fun setMtu(mtu: Int) = preferences.setMtu(mtu)
     suspend fun setIpv6Enabled(enabled: Boolean) = preferences.setIpv6Enabled(enabled)
     suspend fun setAutoPingOnSync(enabled: Boolean) = preferences.setAutoPingOnSync(enabled)
+    suspend fun setPerAppProxy(mode: com.example.data.model.PerAppProxyMode, packages: Set<String>) =
+        preferences.setPerAppProxy(mode, packages)
+    suspend fun setAutoFailoverEnabled(enabled: Boolean) = preferences.setAutoFailoverEnabled(enabled)
+    suspend fun setNetworkRecoveryEnabled(enabled: Boolean) = preferences.setNetworkRecoveryEnabled(enabled)
 
     private fun ParsedProxyNode.toEntity(subscriptionId: Long?): ProxyNodeEntity {
         return ProxyNodeEntity(

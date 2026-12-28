@@ -48,7 +48,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -59,6 +61,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.model.VpnStatus
+import com.example.ui.components.PerAppProxyDialog
 import com.example.ui.screens.ConnectScreen
 import com.example.ui.screens.NodesScreen
 import com.example.ui.screens.SettingsScreen
@@ -134,6 +137,7 @@ fun VortexMainShell(viewModel: VortexViewModel) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val currentDest by viewModel.currentDestination.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    var showPerAppDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         viewModel.toastMessages.collect { message ->
@@ -286,7 +290,8 @@ fun VortexMainShell(viewModel: VortexViewModel) {
                                 onOpenNodes = { viewModel.navigateTo(AppDestination.NODES) },
                                 onOpenSubscriptions = { viewModel.navigateTo(AppDestination.SUBSCRIPTIONS) },
                                 onSelectRoutingMode = viewModel::setRoutingMode,
-                                onSelectFastestNode = { viewModel.selectFastestNode(context) }
+                                onSelectFastestNode = { viewModel.selectFastestNode(context) },
+                                onOpenPerAppProxy = { showPerAppDialog = true }
                             )
                             AppDestination.NODES -> NodesScreen(
                                 uiState = uiState,
@@ -316,9 +321,16 @@ fun VortexMainShell(viewModel: VortexViewModel) {
                             AppDestination.SETTINGS -> SettingsScreen(
                                 uiState = uiState,
                                 onSetDns = viewModel::setDnsServer,
+                                onSetDomesticDns = viewModel::setDomesticDnsServer,
                                 onSetMtu = viewModel::setMtu,
                                 onSetIpv6 = viewModel::setIpv6Enabled,
                                 onSetAutoPing = viewModel::setAutoPingOnSync,
+                                onSetAutoFailover = viewModel::setAutoFailoverEnabled,
+                                onSetNetworkRecovery = viewModel::setNetworkRecoveryEnabled,
+                                onOpenPerAppDialog = { showPerAppDialog = true },
+                                onApplyGoogleSuitePreset = viewModel::applyGoogleSuitePreset,
+                                onUpdateGeoAssets = viewModel::updateGeoAssets,
+                                onClearCertCache = { viewModel.clearCertAndDnsCache(context) },
                                 onClearLogs = viewModel::clearLogs
                             )
                         }
@@ -326,5 +338,20 @@ fun VortexMainShell(viewModel: VortexViewModel) {
                 }
             }
         }
+    }
+
+    if (showPerAppDialog) {
+        PerAppProxyDialog(
+            initialMode = uiState.settings.perAppMode,
+            initialSelectedPackages = uiState.settings.perAppPackages,
+            installedApps = uiState.installedApps,
+            isLoadingApps = uiState.isLoadingApps,
+            onRequestLoadApps = viewModel::loadInstalledApps,
+            onDismiss = { showPerAppDialog = false },
+            onConfirm = { mode, pkgs ->
+                viewModel.savePerAppProxy(mode, pkgs)
+                showPerAppDialog = false
+            }
+        )
     }
 }

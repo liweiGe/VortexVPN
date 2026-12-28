@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Bolt
@@ -56,6 +57,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.data.model.PerAppProxyMode
 import com.example.data.model.RoutingMode
 import com.example.data.model.VpnStatus
 import com.example.ui.components.ConnectPowerOrb
@@ -89,6 +91,7 @@ fun ConnectScreen(
     onOpenSubscriptions: () -> Unit,
     onSelectRoutingMode: (RoutingMode) -> Unit,
     onSelectFastestNode: () -> Unit,
+    onOpenPerAppProxy: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val runtime = uiState.runtime
@@ -407,6 +410,95 @@ fun ConnectScreen(
                                     maxLines = 1
                                 )
                             }
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    val perAppLabel = when (uiState.settings.perAppMode) {
+                        PerAppProxyMode.ALL_APPS -> "分应用: 全部"
+                        PerAppProxyMode.ALLOW_LIST -> "仅代理 ${uiState.settings.perAppPackages.size} 个应用"
+                        PerAppProxyMode.BYPASS_LIST -> "绕过 ${uiState.settings.perAppPackages.size} 个应用"
+                    }
+                    Surface(
+                        color = if (uiState.settings.perAppMode == PerAppProxyMode.ALLOW_LIST) {
+                            EmeraldContainer
+                        } else {
+                            ObsidianSurfaceHigh
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (uiState.settings.perAppMode == PerAppProxyMode.ALLOW_LIST) {
+                                EmeraldShield.copy(alpha = 0.5f)
+                            } else {
+                                ObsidianOutline
+                            }
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(onClick = onOpenPerAppProxy)
+                            .testTag("connect_per_app_chip")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                            modifier = Modifier.padding(horizontal = 10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Apps,
+                                contentDescription = null,
+                                tint = if (uiState.settings.perAppMode == PerAppProxyMode.ALLOW_LIST) {
+                                    EmeraldShield
+                                } else {
+                                    ElectricCyan
+                                },
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = perAppLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (uiState.settings.perAppMode == PerAppProxyMode.ALLOW_LIST) {
+                                    EmeraldShield
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    Surface(
+                        color = ObsidianSurfaceHigh,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, ObsidianOutline),
+                        modifier = Modifier.height(48.dp)
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 12.dp)
+                        ) {
+                            val badgeText = buildString {
+                                append(if (uiState.geoAssetsStatus.isReady) "Geo完整库" else "内置CN分流")
+                                if (runtime.activeNetworkLabel.isNotBlank() && runtime.status == VpnStatus.CONNECTED) {
+                                    append(" · ")
+                                    append(runtime.activeNetworkLabel)
+                                }
+                            }
+                            Text(
+                                text = badgeText,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (uiState.geoAssetsStatus.isReady) EmeraldShield else TextMuted,
+                                maxLines = 1
+                            )
                         }
                     }
                 }

@@ -22,3 +22,8 @@
 -dontwarn go.**
 -dontwarn libv2ray.**
 
+# Preserve SnakeYAML safe constructor classes
+-keep class org.yaml.snakeyaml.** { *; }
+-dontwarn org.yaml.snakeyaml.**
+
+

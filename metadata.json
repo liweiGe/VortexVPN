@@ -1,6 +1,6 @@
 {
   "name": "VortexVPN",
-  "description": "Modern Android VPN client powered by Xray-core native TUN, supporting multi-format URL subscriptions (Base64/URI/Clash YAML), end-to-end proxy speed testing, and real-time traffic telemetry.",
+  "description": "Production-grade Android VPN client powered by isolated :vpn Xray-core TUN, smart CN/Google split routing (GeoSite/GeoIP), Per-App Proxy Google Suite mode, Wi-Fi/5G auto-recovery, auto-failover, and SnakeYAML Clash/URI subscription parsing.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

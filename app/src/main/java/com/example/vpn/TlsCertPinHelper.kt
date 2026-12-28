@@ -25,6 +25,10 @@ object TlsCertPinHelper {
     private val certCache = ConcurrentHashMap<String, String>()
     private val sha256JsonRegex = Regex("\"sha256\"\\s*:\\s*\"([0-9a-fA-F:]+)\"")
 
+    fun clearCache() {
+        certCache.clear()
+    }
+
     suspend fun resolvePinnedCertSha256(
         node: ProxyNodeEntity,
         resolvedServerIp: String = ""

@@ -57,6 +57,14 @@ class SubscriptionFetcher(
                     formatDetected = parsed.formatDetected
                 )
             }
+        }.recoverCatching { err ->
+            val msg = err.message.orEmpty()
+            if (trimmedUrl.startsWith("http://", true) &&
+                msg.contains("CLEARTEXT", ignoreCase = true)
+            ) {
+                throw IOException("出于安全策略限制，请优先使用 https:// 加密订阅链接")
+            }
+            throw err
         }
     }
 

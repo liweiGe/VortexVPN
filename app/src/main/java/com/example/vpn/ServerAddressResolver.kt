@@ -23,6 +23,10 @@ object ServerAddressResolver {
     private val cache = ConcurrentHashMap<String, CacheEntry>()
     private val ipv4Regex = Regex("^\\d{1,3}(\\.\\d{1,3}){3}$")
 
+    fun clearCache() {
+        cache.clear()
+    }
+
     fun isIpLiteral(host: String): Boolean {
         val h = host.trim().removePrefix("[").removeSuffix("]")
         return ipv4Regex.matches(h) || h.contains(":")
