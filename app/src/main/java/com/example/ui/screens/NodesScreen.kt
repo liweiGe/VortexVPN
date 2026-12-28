@@ -142,7 +142,7 @@ fun NodesScreen(
                 } else {
                     Icon(
                         imageVector = Icons.Rounded.NetworkPing,
-                        contentDescription = "一键 TCP 测速",
+                        contentDescription = "一键代理延迟测速",
                         tint = ElectricCyan
                     )
                 }

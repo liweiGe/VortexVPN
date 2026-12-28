@@ -19,7 +19,8 @@ object ProxyUriParser {
 
     data class ParseOutput(
         val nodes: List<ParsedProxyNode>,
-        val formatDetected: String
+        val formatDetected: String,
+        val skippedUnsupportedCount: Int = 0
     )
 
     private val uriSchemeRegex = Regex(
@@ -45,9 +46,9 @@ object ProxyUriParser {
 
         // 1. Detect Clash / Clash.Meta YAML format
         if (looksLikeClashYaml(trimmed)) {
-            val yamlNodes = parseClashYaml(trimmed)
-            if (yamlNodes.isNotEmpty()) {
-                return ParseOutput(yamlNodes, "Clash YAML")
+            val (yamlNodes, skipped) = parseClashYaml(trimmed)
+            if (yamlNodes.isNotEmpty() || skipped > 0) {
+                return ParseOutput(yamlNodes, "Clash YAML", skipped)
             }
         }
 
@@ -61,9 +62,9 @@ object ProxyUriParser {
         val decoded = decodeBase64Flexible(trimmed)
         if (!decoded.isNullOrBlank()) {
             if (looksLikeClashYaml(decoded)) {
-                val yamlNodes = parseClashYaml(decoded)
-                if (yamlNodes.isNotEmpty()) {
-                    return ParseOutput(yamlNodes, "Base64 Clash YAML")
+                val (yamlNodes, skipped) = parseClashYaml(decoded)
+                if (yamlNodes.isNotEmpty() || skipped > 0) {
+                    return ParseOutput(yamlNodes, "Base64 Clash YAML", skipped)
                 }
             }
             val decodedUris = parseUriLines(decoded)
@@ -277,7 +278,7 @@ object ProxyUriParser {
      * Supports YAML anchors/aliases, merge keys (<<:), multi-line nested ws-opts,
      * grpc-opts, reality-opts, h2-opts, http-opts, and inline flow maps.
      */
-    private fun parseClashYaml(yamlText: String): List<ParsedProxyNode> {
+    private fun parseClashYaml(yamlText: String): Pair<List<ParsedProxyNode>, Int> {
         val loaded = runCatching { createSafeYaml().load<Any?>(yamlText) }.getOrNull()
         val proxyItems: List<Map<String, Any?>> = when (loaded) {
             is Map<*, *> -> {
@@ -292,25 +293,46 @@ object ProxyUriParser {
             else -> emptyList()
         }
 
-        if (proxyItems.isNotEmpty()) {
-            return proxyItems.mapNotNull { buildNodeFromStructuredYamlMap(it) }
+        val parsed = mutableListOf<ParsedProxyNode>()
+        var skippedUnsupported = 0
+        for (item in proxyItems) {
+            val resolved = resolveYamlMergeKeys(item)
+            val protocol = ProxyProtocol.fromString(resolved.str("type"))
+            if (protocol == ProxyProtocol.UNKNOWN) {
+                skippedUnsupported++
+                continue
+            }
+            val node = buildNodeFromStructuredYamlMap(resolved)
+            if (node != null) {
+                parsed.add(node)
+            } else {
+                skippedUnsupported++
+            }
         }
-        return emptyList()
+        return parsed to skippedUnsupported
     }
 
-    private fun buildNodeFromStructuredYamlMap(raw: Map<String, Any?>): ParsedProxyNode? {
-        val map = resolveYamlMergeKeys(raw)
+    private fun buildNodeFromStructuredYamlMap(map: Map<String, Any?>): ParsedProxyNode? {
         val server = map.str("server")
         val port = map.int("port") ?: return null
         if (server.isEmpty() || port !in 1..65535) return null
 
         val typeRaw = map.str("type")
         val protocol = ProxyProtocol.fromString(typeRaw)
+        if (protocol == ProxyProtocol.UNKNOWN) return null
         val name = map.str("name").ifEmpty { "$server:$port" }
         val network = map.str("network").ifEmpty { "tcp" }
         val tls = map.bool("tls")
         val cipher = map.str("cipher")
         val credential = map.str("uuid").ifEmpty { map.str("password") }.ifEmpty { map.str("auth") }
+        val requiresCredential = protocol in setOf(
+            ProxyProtocol.VLESS,
+            ProxyProtocol.VMESS,
+            ProxyProtocol.TROJAN,
+            ProxyProtocol.SHADOWSOCKS,
+            ProxyProtocol.HYSTERIA2
+        )
+        if (requiresCredential && credential.isEmpty()) return null
         val username = map.str("username")
         val flow = map.str("flow")
 

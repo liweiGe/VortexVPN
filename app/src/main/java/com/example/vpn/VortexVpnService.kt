@@ -93,11 +93,13 @@ class VortexVpnService : VpnService() {
         // System LMK restart recovery: intent == null under START_STICKY
         if (intent == null) {
             val saved = VpnServiceSnapshotStore.load(applicationContext)
-            if (saved != null && saved.wasActive) {
+            if (saved != null && saved.wasActive && VpnService.prepare(this) == null) {
                 emitLog(LogLevel.WARN, "LIFECYCLE", "检测到系统重建 VPN 服务，正在自动恢复隧道…")
                 startTunnelFromSnapshot(saved, isReload = true)
                 return START_STICKY
             }
+            VpnServiceSnapshotStore.markInactive(applicationContext)
+            VortexTileService.requestTileRefresh(applicationContext)
             stopSelf()
             return START_NOT_STICKY
         }
@@ -159,6 +161,7 @@ class VortexVpnService : VpnService() {
         )
 
         startJob = serviceScope.launch {
+            GeoAssetManager.ensureBundledAssetsExtracted(applicationContext)
             val coreVersion = try {
                 ensureCoreEnvInitialized(applicationContext)
                 Libv2ray.checkVersionX()
@@ -242,6 +245,10 @@ class VortexVpnService : VpnService() {
             try {
                 controller.startLoop(configJson, pfd.fd)
             } catch (e: Throwable) {
+                if (node.allowInsecure) {
+                    TlsCertPinHelper.invalidate(resolvedIp, node.port)
+                    TlsCertPinHelper.invalidate(node.server, node.port)
+                }
                 emitLog(LogLevel.ERROR, "XRAY", "Xray 核心启动失败: ${e.message}")
                 teardownCoreAndTun()
                 failStart("代理核心启动失败: ${e.message ?: "节点参数不兼容"}")
@@ -448,6 +455,11 @@ class VortexVpnService : VpnService() {
                 )
                 emitLog(LogLevel.SUCCESS, "VERIFY", "Google 连通性验证通过！响应耗时 ${delayMs}ms")
             } catch (e: Throwable) {
+                activeSnapshot?.activeNode?.let { activeNode ->
+                    if (activeNode.allowInsecure) {
+                        TlsCertPinHelper.invalidate(activeNode.server, activeNode.port)
+                    }
+                }
                 updateAndBroadcastState(
                     currentRuntimeState.copy(
                         isCheckingGoogle = false,
@@ -576,8 +588,12 @@ class VortexVpnService : VpnService() {
     }
 
     private fun updateAndBroadcastState(state: VpnRuntimeState) {
+        val statusChanged = currentRuntimeState.status != state.status
         currentRuntimeState = state
         VpnIpcBridge.broadcastState(applicationContext, state, appendSpeedSample = false)
+        if (statusChanged) {
+            VortexTileService.requestTileRefresh(applicationContext)
+        }
     }
 
     private fun emitLog(level: LogLevel, tag: String, message: String) {

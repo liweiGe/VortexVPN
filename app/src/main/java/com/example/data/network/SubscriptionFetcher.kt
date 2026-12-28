@@ -54,7 +54,8 @@ class SubscriptionFetcher(
                 FetchedSubscriptionResult(
                     nodes = parsed.nodes,
                     userInfo = userInfo,
-                    formatDetected = parsed.formatDetected
+                    formatDetected = parsed.formatDetected,
+                    skippedUnsupportedCount = parsed.skippedUnsupportedCount
                 )
             }
         }.recoverCatching { err ->

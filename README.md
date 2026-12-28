@@ -38,14 +38,15 @@
 - **独立 `:vpn` 守护进程隔离**：`VortexVpnService` 运行在独立 `android:process=":vpn"` 进程，与 UI 进程通过包内私有 IPC 桥接同步实时速率、状态与日志；防止 Go/Xray 内存峰值影响主界面，同时避免在 `:vpn` 进程中争抢 Room/DataStore 锁。
 - **Wi-Fi ↔ 5G 切网无感恢复**：内置 `ConnectivityManager.NetworkCallback`，实时调用 `setUnderlyingNetworks()` 重新绑定物理网卡、清空旧 DNS 缓存，并在切网后自动探测隧道连通性；若旧连接半开失效则自动重建 Xray 隧道。
 - **自动故障转移（Auto-Failover）**：Google 连通性检测失败时，自动按测速排序切换至下一个健康备用节点并同步 UI 状态。
-- **配置实时热重载 & LMK 重建恢复**：运行中修改分流模式、DNS、MTU、IPv6 或分应用列表会自动触发隧道热重载；系统回收重建服务（`intent == null`）时可依据原子快照自动恢复隧道。
+- **配置实时热重载 & LMK 重建恢复**：运行中修改分流模式、DNS、MTU、IPv6 或分应用列表会自动触发隧道热重载；系统回收重建服务（`intent == null`）时在校验系统 VPN 授权后可依据原子快照自动恢复隧道。
+- **下拉状态栏快捷开关磁贴（`VortexTileService`）**：支持 Android 原生 Quick Settings 磁贴，无需解锁打开 App 即可一键启停上次选中的代理节点，并实时同步活动节点名。
 
 ### 4. 标准 YAML/多协议订阅解析 & Xray v26 深度适配
-- **标准 SnakeYAML 解析引擎**：引入 `SnakeYAML SafeConstructor`，完整支持复杂 Clash / Mihomo YAML（多行嵌套 `ws-opts` / `grpc-opts` / `reality-opts` / `h2-opts`、YAML 锚点 `&anchor` 与合并键 `<<:`）、Base64 URI 列表、明文 URI 及 VMess JSON。
+- **标准 SnakeYAML 解析引擎**：引入 `SnakeYAML SafeConstructor`，完整支持复杂 Clash / Mihomo YAML（多行嵌套 `ws-opts` / `grpc-opts` / `reality-opts` / `h2-opts`、YAML 锚点 `&anchor` 与合并键 `<<:`）、Base64 URI 列表、明文 URI 及 VMess JSON；自动过滤 Xray 不支持的协议（如 `ssr`/`snell`/`tuic`）并在日志中汇总跳过数量。
 - **主流代理协议全支持**：`VLESS`（`xtls-rprx-vision` / TLS / REALITY / `ws` / `grpc` / `httpupgrade` / `xhttp`）、`Trojan`、`VMess`、`Shadowsocks`、`Hysteria2`、`SOCKS5`、`HTTP`。
 - **Android 底层适配与安全加固**：
   - 前置 Android 系统 DNS 解析（`ServerAddressResolver`），规避 Go 运行时在 Android 无 `/etc/resolv.conf` 导致的域名测速/连接超时问题，同时完整保留 SNI 伪装域名。
-  - 自动适配 Xray-core v26 移除 `allowInsecure` 的变更，对 `skip-cert-verify` 节点获取对端证书 SHA-256 指纹注入 `pinnedPeerCertSha256`，并支持在设置中一键清空重置 TOFU 缓存。
+  - 自动适配 Xray-core v26 移除 `allowInsecure` 的变更，对 `skip-cert-verify` 节点获取对端证书 SHA-256 指纹注入 `pinnedPeerCertSha256`，支持 24 小时 TTL 自动过期、握手失败/订阅刷新时自动失效重抓以及手动清空缓存。
   - 关闭 `android:allowBackup="false"` 与全局明文流量（`usesCleartextTraffic="false"` + `network_security_config.xml`），防止本地节点凭据泄露。
 
 ---
@@ -63,8 +64,9 @@ app/src/main/java/com/example/
 │   └── repository/                  # VortexRepository 单一数据源聚合
 ├── vpn/
 │   ├── VortexVpnService.kt          # 独立 :vpn 进程 VpnService + Xray TUN + 切网恢复 + 故障转移
+│   ├── VortexTileService.kt         # 下拉状态栏快捷开关磁贴（Quick Settings Tile）
 │   ├── XrayConfigBuilder.kt         # Xray-core v26 配置生成器（智能分流 / 分离 DNS / CGNAT 绕过）
-│   ├── GeoAssetManager.kt           # Loyalsoldier geosite.dat / geoip.dat 下载校验管理
+│   ├── GeoAssetManager.kt           # Loyalsoldier geosite.dat / geoip.dat 在线更新与离线释放管理
 │   ├── InstalledAppProvider.kt      # Play 合规分应用查询与 Google 全家桶 / 国内 App 预设
 │   ├── VpnServiceSnapshotStore.kt   # 跨进程原子 JSON 配置快照（支持热重载与 LMK 恢复）
 │   ├── VpnIpcBridge.kt              # 主进程与 :vpn 进程间的包内私有 IPC 状态/日志桥

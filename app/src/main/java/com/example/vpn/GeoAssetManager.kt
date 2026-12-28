@@ -63,6 +63,35 @@ object GeoAssetManager {
 
     fun hasReadyGeoAssets(context: Context): Boolean = getStatus(context).isReady
 
+    /**
+     * If a local build optionally pre-bundled geosite.dat / geoip.dat into APK assets/,
+     * extract them lazily into filesDir so Xray-core can load them immediately offline.
+     */
+    fun ensureBundledAssetsExtracted(context: Context) {
+        val appCtx = context.applicationContext
+        val dir = appCtx.filesDir
+        val assetManager = appCtx.assets
+        for (fileName in listOf(GEOSITE_FILE, GEOIP_FILE)) {
+            val target = File(dir, fileName)
+            if (target.isFile && target.length() >= MIN_VALID_SIZE_BYTES) continue
+            runCatching {
+                assetManager.open(fileName).use { input ->
+                    val tmp = File(dir, "$fileName.asset.tmp")
+                    tmp.outputStream().use { out -> input.copyTo(out) }
+                    if (tmp.length() >= MIN_VALID_SIZE_BYTES) {
+                        if (target.exists()) target.delete()
+                        if (!tmp.renameTo(target)) {
+                            tmp.copyTo(target, overwrite = true)
+                            tmp.delete()
+                        }
+                    } else {
+                        tmp.delete()
+                    }
+                }
+            }
+        }
+    }
+
     suspend fun downloadGeoAssets(context: Context): Result<GeoAssetsStatus> = withContext(Dispatchers.IO) {
         val dir = context.applicationContext.filesDir
         VpnRuntimeBus.appendLog(LogLevel.INFO, "GEO", "开始下载 geosite.dat 与 geoip.dat 规则库…")

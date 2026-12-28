@@ -11,6 +11,7 @@ import com.example.data.model.VpnSettings
 import com.example.data.network.LatencyTester
 import com.example.data.network.ProxyUriParser
 import com.example.data.network.SubscriptionFetcher
+import com.example.vpn.TlsCertPinHelper
 import com.example.vpn.VpnRuntimeBus
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -75,10 +76,16 @@ class VortexRepository(
                     preferences.setSelectedNodeId(insertedNodes.first().id)
                 }
 
+                TlsCertPinHelper.clearCache()
+                val skippedSuffix = if (fetched.skippedUnsupportedCount > 0) {
+                    "，已跳过 ${fetched.skippedUnsupportedCount} 个不支持协议节点"
+                } else {
+                    ""
+                }
                 VpnRuntimeBus.appendLog(
                     LogLevel.SUCCESS,
                     "SUB",
-                    "订阅「${sub.name}」更新成功：解析 ${entities.size} 个节点 (${fetched.formatDetected})"
+                    "订阅「${sub.name}」更新成功：解析 ${entities.size} 个节点 (${fetched.formatDetected})$skippedSuffix"
                 )
 
                 if (currentSettings.autoPingOnSync && insertedNodes.isNotEmpty()) {
@@ -128,10 +135,15 @@ class VortexRepository(
             preferences.setSelectedNodeId(ids.first())
         }
 
+        val skippedSuffix = if (parsed.skippedUnsupportedCount > 0) {
+            "，已跳过 ${parsed.skippedUnsupportedCount} 个不支持协议节点"
+        } else {
+            ""
+        }
         VpnRuntimeBus.appendLog(
             LogLevel.SUCCESS,
             "IMPORT",
-            "手动导入 ${entities.size} 个节点 (${parsed.formatDetected})"
+            "手动导入 ${entities.size} 个节点 (${parsed.formatDetected})$skippedSuffix"
         )
         return Result.success(entities.size)
     }

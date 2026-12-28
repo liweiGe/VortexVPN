@@ -156,5 +156,6 @@ data class ParsedProxyNode(
 data class FetchedSubscriptionResult(
     val nodes: List<ParsedProxyNode>,
     val userInfo: SubscriptionUserInfo,
-    val formatDetected: String
+    val formatDetected: String,
+    val skippedUnsupportedCount: Int = 0
 )

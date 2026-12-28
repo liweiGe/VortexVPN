@@ -19,4 +19,7 @@ debug.keystore
 .android-preview/
 .build-outputs/
 app/libs/*.aar
+app/src/main/assets/geoip.dat
+app/src/main/assets/geosite.dat
+
 

@@ -22,11 +22,24 @@ import javax.net.ssl.X509TrustManager
  */
 object TlsCertPinHelper {
 
-    private val certCache = ConcurrentHashMap<String, String>()
+    private data class CertCacheEntry(
+        val sha256: String,
+        val expiresAtMs: Long
+    )
+
+    private const val CERT_CACHE_TTL_MS = 24 * 60 * 60 * 1000L // 24 hours
+    private val certCache = ConcurrentHashMap<String, CertCacheEntry>()
     private val sha256JsonRegex = Regex("\"sha256\"\\s*:\\s*\"([0-9a-fA-F:]+)\"")
 
     fun clearCache() {
         certCache.clear()
+    }
+
+    fun invalidate(server: String, port: Int) {
+        val clean = server.trim()
+        if (clean.isEmpty()) return
+        val prefix = "$clean:$port:"
+        certCache.keys.removeIf { key -> key.startsWith(prefix) }
     }
 
     suspend fun resolvePinnedCertSha256(
@@ -45,12 +58,13 @@ object TlsCertPinHelper {
         }
         val sni = XrayConfigBuilder.sanitizeSni(node.sni, node.host.ifBlank { node.server })
         val cacheKey = "$dialAddress:${node.port}:$sni:${protocol.name}"
-        certCache[cacheKey]?.let { return@withContext it }
+        val now = System.currentTimeMillis()
+        certCache[cacheKey]?.takeIf { it.expiresAtMs > now }?.let { return@withContext it.sha256 }
 
         // 1. Try native Libv2ray certificate fetcher using pre-resolved IP (avoids Go DNS failure on Android)
         val nativeSha = tryNativeFetch(dialAddress, node.port, sni, protocol == ProxyProtocol.HYSTERIA2)
         if (nativeSha.isNotBlank()) {
-            certCache[cacheKey] = nativeSha
+            certCache[cacheKey] = CertCacheEntry(nativeSha, now + CERT_CACHE_TTL_MS)
             return@withContext nativeSha
         }
 
@@ -58,7 +72,7 @@ object TlsCertPinHelper {
         if (protocol != ProxyProtocol.HYSTERIA2) {
             val jvmSha = tryJvmTlsFetch(dialAddress, node.port, sni)
             if (jvmSha.isNotBlank()) {
-                certCache[cacheKey] = jvmSha
+                certCache[cacheKey] = CertCacheEntry(jvmSha, now + CERT_CACHE_TTL_MS)
                 return@withContext jvmSha
             }
         }

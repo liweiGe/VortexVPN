@@ -63,6 +63,10 @@ class LatencyTester(
                 } catch (_: UnsatisfiedLinkError) {
                     // Fallback to TCP ping in pure JVM unit tests where Android .so is absent
                 } catch (e: Throwable) {
+                    if (node.allowInsecure) {
+                        TlsCertPinHelper.invalidate(resolvedIp, node.port)
+                        TlsCertPinHelper.invalidate(node.server, node.port)
+                    }
                     VpnRuntimeBus.appendLog(
                         LogLevel.WARN,
                         "PING",

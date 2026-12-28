@@ -33,11 +33,17 @@ object InstalledAppProvider {
         "com.google.android.keep",
         "com.google.android.webview",
         "com.google.android.apps.messaging",
+        "com.microsoft.emmx",
+        "org.mozilla.firefox",
+        "com.brave.browser",
+        "com.opera.browser",
         "com.openai.chatgpt",
         "com.anthropic.claude",
         "com.github.android",
         "org.telegram.messenger",
-        "com.twitter.android"
+        "com.twitter.android",
+        "com.reddit.frontpage",
+        "com.discord"
     )
 
     val GOOGLE_CORE_PRESET_PACKAGES: Set<String> = linkedSetOf(

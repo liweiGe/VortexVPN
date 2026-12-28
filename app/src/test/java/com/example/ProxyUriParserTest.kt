@@ -218,6 +218,43 @@ class ProxyUriParserTest {
     }
 
     @Test
+    fun skipsUnsupportedClashProtocolsAndReportsCount() {
+        val yaml = """
+            proxies:
+              - name: "🇭🇰 香港: IPLC 01"
+                type: trojan
+                server: hk.example.org
+                port: 443
+                password: secret
+              - name: "Old SSR"
+                type: ssr
+                server: ssr.example.org
+                port: 8388
+                password: pass
+                cipher: aes-256-cfb
+              - name: "Snell Node"
+                type: snell
+                server: snell.example.org
+                port: 443
+                psk: mypsk
+              - name: "TUIC Node"
+                type: tuic
+                server: tuic.example.org
+                port: 443
+        """.trimIndent()
+
+        val result = ProxyUriParser.parseSubscriptionPayload(yaml)
+        assertEquals("Clash YAML", result.formatDetected)
+        assertEquals(1, result.nodes.size)
+        assertEquals(3, result.skippedUnsupportedCount)
+        assertEquals("🇭🇰 香港: IPLC 01", result.nodes[0].name)
+
+        // Malformed YAML should fail safely without throwing
+        val malformed = ProxyUriParser.parseSubscriptionPayload("proxies:\n  - [unclosed: {broken")
+        assertEquals(0, malformed.nodes.size)
+    }
+
+    @Test
     fun parsesSubscriptionUserInfoHeader() {
         val fetcher = SubscriptionFetcher()
         val info = fetcher.parseUserInfoHeader("upload=1073741824; download=5368709120; total=107374182400; expire=1893456000")
