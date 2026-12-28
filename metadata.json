@@ -1,0 +1,6 @@
+{
+  "name": "VortexVPN",
+  "description": "Custom Android VPN client supporting URL subscriptions, multi-protocol node parsing, real TCP latency testing, and VpnService tunnel control.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

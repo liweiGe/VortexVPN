@@ -1,0 +1,24 @@
+<resources>
+    <string name="app_name">VortexVPN</string>
+    <string name="nav_connect">连接</string>
+    <string name="nav_nodes">节点</string>
+    <string name="nav_subscriptions">订阅</string>
+    <string name="nav_settings">设置</string>
+    <string name="status_disconnected">未连接</string>
+    <string name="status_connecting">正在握手…</string>
+    <string name="status_connected">已加密连接</string>
+    <string name="status_disconnecting">正在断开…</string>
+    <string name="status_error">连接异常</string>
+    <string name="action_connect">点击连接</string>
+    <string name="action_disconnect">断开连接</string>
+    <string name="action_add_subscription">添加订阅</string>
+    <string name="action_import_nodes">导入节点</string>
+    <string name="action_update_all">全部更新</string>
+    <string name="action_ping_all">一键测速</string>
+    <string name="action_sort_latency">延迟排序</string>
+    <string name="vpn_notification_channel_name">VortexVPN 隧道状态</string>
+    <string name="vpn_notification_channel_desc">显示当前 VPN 隧道连接状态、活动节点与快捷断开操作</string>
+    <string name="vpn_notification_disconnect">断开隧道</string>
+    <string name="vpn_permission_denied">未授予系统 VPN 权限，无法启动加密隧道</string>
+    <string name="no_node_selected_hint">请先在「订阅」中添加链接或在「节点」中导入节点</string>
+</resources>
