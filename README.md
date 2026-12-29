@@ -135,6 +135,17 @@ app/src/main/java/com/example/
    ./gradlew :app:testDebugUnitTest
    ```
 
+5. **自动打包并发布 GitHub Release**
+
+   仓库已内置 `.github/workflows/release.yml` 自动发版工作流，支持以下任一方式自动编译签名 `Release APK` 并创建新的 GitHub Release：
+   - **方式 A（网页一键触发）**：进入 GitHub 仓库 **Actions → Release APK → Run workflow**，输入版本号（如 `v1.0.0`）点击运行。
+   - **方式 B（推送 Tag）**：
+     ```bash
+     git tag v1.0.0
+     git push origin v1.0.0
+     ```
+   - 如需长期使用固定正式签名覆盖安装，可在 GitHub 仓库 **Settings → Secrets and variables → Actions** 中配置 `KEYSTORE_BASE64`、`STORE_PASSWORD`、`KEY_PASSWORD`（密钥别名 `upload`）；未配置时工作流会自动生成临时签名密钥完成打包。
+
 ---
 
 ## 推荐配置（Google 全家桶无忧指南）

@@ -1,0 +1,126 @@
+name: Release APK
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v1.0.0)'
+        required: true
+        default: 'v1.0.0'
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    name: Build Release APK & Create GitHub Release
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Determine release tag
+        id: meta
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ inputs.tag }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Prepare signing keystores
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          SECRET_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          SECRET_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
+            base64 -d debug.keystore.base64 > debug.keystore
+          fi
+
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$SECRET_STORE_PASSWORD" ] && [ -n "$SECRET_KEY_PASSWORD" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "${GITHUB_WORKSPACE}/my-upload-key.jks"
+            echo "KEYSTORE_PATH=${GITHUB_WORKSPACE}/my-upload-key.jks" >> "$GITHUB_ENV"
+            echo "STORE_PASSWORD=${SECRET_STORE_PASSWORD}" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=${SECRET_KEY_PASSWORD}" >> "$GITHUB_ENV"
+            echo "SIGNING_MODE=production" >> "$GITHUB_ENV"
+          else
+            # Fallback self-signed upload key so Release APK builds cleanly even before custom secrets are configured
+            FALLBACK_PASS="vortex-release-key"
+            keytool -genkeypair -v \
+              -keystore "${GITHUB_WORKSPACE}/my-upload-key.jks" \
+              -storetype PKCS12 \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -alias upload \
+              -storepass "$FALLBACK_PASS" \
+              -keypass "$FALLBACK_PASS" \
+              -dname "CN=VortexVPN, OU=Mobile, O=VortexVPN, L=Internet, S=Global, C=US"
+            echo "KEYSTORE_PATH=${GITHUB_WORKSPACE}/my-upload-key.jks" >> "$GITHUB_ENV"
+            echo "STORE_PASSWORD=${FALLBACK_PASS}" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=${FALLBACK_PASS}" >> "$GITHUB_ENV"
+            echo "SIGNING_MODE=ephemeral" >> "$GITHUB_ENV"
+          fi
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Run unit tests
+        run: ./gradlew :app:testDebugUnitTest --stacktrace
+
+      - name: Build Release APK
+        run: ./gradlew :app:assembleRelease --stacktrace
+
+      - name: Package release artifacts & checksums
+        run: |
+          mkdir -p release-dist
+          RAW_APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          if [ -z "$RAW_APK" ]; then
+            echo "Release APK not found!" >&2
+            exit 1
+          fi
+          TARGET_APK="release-dist/VortexVPN-${{ steps.meta.outputs.tag }}-release.apk"
+          cp "$RAW_APK" "$TARGET_APK"
+          (cd release-dist && sha256sum "$(basename "$TARGET_APK")" > SHA256SUMS.txt)
+          ls -lh release-dist
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: VortexVPN ${{ steps.meta.outputs.tag }}
+          draft: false
+          prerelease: false
+          generate_release_notes: true
+          body: |
+            ## VortexVPN ${{ steps.meta.outputs.tag }}
+
+            基于 Jetpack Compose + 独立 `:vpn` 守护进程 + Xray-core (`v26.12.22`) 原生 TUN 的 Android VPN 客户端正式构建包。
+
+            ### 本次版本亮点
+            - **国内外智能分流与分离式 DNS**：内置高频国内直连与 Google/AI 强制代理规则，支持在「设置」中一键下载完整 `geosite.dat` / `geoip.dat` 规则库，完整绕过运营商 CGNAT (`100.64.0.0/10`) 网段。
+            - **分应用代理 & 一键 Google 全家桶专属模式**：支持白名单/黑名单分应用代理，隔离国内 App 避免节点 IP 污染与账号地区漂移。
+            - **高可用移动端架构**：独立 `:vpn` 进程隔离、Wi-Fi ↔ 5G 切网无感恢复、Google 连通性失败自动故障转移、配置热重载、LMK 回收自动恢复及下拉状态栏快捷开关磁贴。
+            - **标准 SnakeYAML 订阅解析**：支持复杂嵌套 Clash YAML、YAML 锚点、Base64/明文 URI，自动过滤不支持的协议类型并汇总提示。
+            - **安全与隐私加固**：禁用系统明文备份与默认 HTTP 明文流量，支持 TLS 证书指纹 24h TTL 自动过期与失败失效重抓。
+
+            ### 安装说明
+            1. 下载下方 `VortexVPN-${{ steps.meta.outputs.tag }}-release.apk`（建议核对 `SHA256SUMS.txt`）。
+            2. 在 Android 7.0+ (API 24+) 设备上安装后，在「订阅」页导入 HTTPS 订阅链接并测速连接。
+          files: |
+            release-dist/VortexVPN-${{ steps.meta.outputs.tag }}-release.apk
+            release-dist/SHA256SUMS.txt
